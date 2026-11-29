@@ -1,11 +1,12 @@
 # MMMU Data Preparation
 
-This package builds the routing dataset: **1000 MMMU questions × 4 models = 4000 raw observations**. Each model is asked each question **once**. The pipeline records the raw response next to the ground-truth answer. It does **not** parse, score, or re-ask; reviewing and grading happen afterwards, outside this package.
+This package builds saved-response routing datasets. The default sample is **1000 MMMU questions × 4 models = 4000 raw observations**; an existing 3000-question collection can also be extended to all three MMMU splits. Each model is asked each question **once**. The pipeline records the raw response next to the ground-truth answer. It does **not** parse, score, or re-ask; reviewing and grading happen afterwards, outside this package.
 
 | File | Responsibility |
 | --- | --- |
-| `__main__.py` | Command-line entry point (`download`, `check-models`, `pilot`, `run`, `export`) |
+| `__main__.py` | Command-line entry point (`download`, `prepare-additional`, `prepare-remaining`, `check-models`, `pilot`, `run`, `export`) |
 | `dataset.py` | Seeded, subject-balanced sampling, image handling, multimodal prompts |
+| `remaining.py` | All remaining official question IDs across dev/validation/test, excluding completed datasets |
 | `collector.py` | Parallel requests, retries for failed requests, billing lookups, resumable journal |
 | `pilot.py` | Small paid trial on one model and a report with questions, options, images, and raw responses |
 | `common.py` | Configuration, file I/O, journal recovery, exports and summaries |
@@ -88,6 +89,81 @@ python -m data_prep run --data-dir mmmu_test_sample/additional_2000 --output-dir
 
 This collects 8000 new model-question outcomes. It does not merge the two batches or
 replace the original run; preparation alone creates no new model responses.
+
+## Extend the completed 3000 questions to all MMMU splits
+
+From the repository root, prepare every remaining question using one command:
+
+```powershell
+python -m data_prep prepare-remaining --source-dir mmmu_test_sample
+```
+
+Defaults are **dev + validation + test**, with exclusions read from both
+`mmmu_test_sample/questions.jsonl` and
+`mmmu_test_sample/additional_2000/questions.jsonl`. The source dataset is always
+excluded. `--exclude-dirs` replaces the default additional-folder list, so include
+`additional_2000` along with any further completed dataset folders when using it.
+Both completed datasets must have valid manifests and the same pinned revision.
+A missing exclusion folder causes an error so that an old batch is not silently
+collected again.
+
+For the existing collection, the expected counts are:
+
+| Split | Full dataset | Already collected | Remaining |
+| --- | ---: | ---: | ---: |
+| dev | 150 | 0 | 150 |
+| validation | 900 | 0 | 900 |
+| test | 10500 | 3000 | 7500 |
+| Total | 11550 | 3000 | **8550** |
+
+Preparation shares the original `mmmu_test_sample/.cache/hub` cache. Cached test
+parquet files are checksum-verified and reused directly; only missing files are
+downloaded from Hugging Face at the original pinned revision. There is no cache
+copy, no need to prepare all 11550 images first, and **no model API call or API key
+requirement**. Initial preparation uses internet access to list source files and
+download missing dev/validation files. `--offline` forbids network access and,
+for a new output, requires all requested splits and shards to already be cached.
+
+Output is `mmmu_test_sample/remaining_all/`: `questions.jsonl`, only the remaining
+questions' images, `dataset_manifest.json`, `validation.json`, and a preparation
+lock. Validation verifies exact remaining-ID coverage, zero old-ID overlap, unique
+IDs, checksums and images. Invalid source questions stop preparation rather than
+being silently skipped. Exclusion is **by official question ID**: distinct official
+IDs with identical contents are retained to cover the full benchmark. Area sizes
+follow the full dataset rather than a fixed per-area quota.
+
+Repeating the command revalidates and reuses a complete output locally, without
+network access or changing its question list. Downloads and partially prepared
+images can be reused after an interruption. A changed seed, exclusion set or split
+selection is rejected for an existing prepared output. The two original batches,
+their results and the existing merged CSV are not modified.
+
+Then validate the actual request inputs offline:
+
+```powershell
+python -m data_prep run --data-dir mmmu_test_sample/remaining_all --dry-run
+```
+
+The existing collection should report `8550 questions x 4 models = 34200 pairs`.
+Check that the four configured models are still available before starting paid
+collection:
+
+```powershell
+python -m data_prep check-models
+python -m data_prep run --data-dir mmmu_test_sample/remaining_all --output-dir mmmu_test_sample/remaining_all/runs/sequential --retry-errors
+```
+
+The final command makes paid model requests. It uses all four models in
+`data_prep/config.json` unless `--models` selects a subset. Re-run the same command
+with the same data and output directories to resume; keep `attempts.jsonl` and
+`run_manifest.json`. Output remains the same 13-column `results.csv` format at
+`mmmu_test_sample/remaining_all/runs/sequential/results.csv`. Collection does not
+automatically merge with the original 12000 records. A completed new batch has
+34200 records; merging once with the original collection gives 46200 records,
+subject to retaining recorded refusals/errors for review.
+
+All new raw data remains inside the ignored `mmmu_test_sample/` directory. The
+preparation command does not start collection or modify model settings.
 
 ## Dataset
 

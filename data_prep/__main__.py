@@ -14,6 +14,7 @@ from .common import (
 )
 from .dataset import DEFAULT_SAMPLE_SIZE, DEFAULT_SEED, DEFAULT_SPLITS, SPLITS, download_dataset
 from .pilot import run_pilot
+from .remaining import prepare_remaining
 
 
 def positive_int(value):
@@ -45,6 +46,16 @@ def parser():
     additional.add_argument("--output-dir", type=Path, help="Default: SOURCE_DIR/additional_2000")
     additional.add_argument("--target-per-subject", type=positive_int, default=100)
     additional.add_argument("--seed", type=int, default=DEFAULT_SEED)
+
+    remaining = commands.add_parser("prepare-remaining", help="Prepare all remaining MMMU IDs, excluding completed datasets; no model calls")
+    remaining.add_argument("--source-dir", type=Path, default=Path("mmmu_test_sample"),
+                           help="Original dataset supplying the pinned revision and reusable cache")
+    remaining.add_argument("--exclude-dirs", nargs="+", type=Path,
+                           help="Other datasets to exclude, replacing default SOURCE_DIR/additional_2000; SOURCE_DIR is always excluded")
+    remaining.add_argument("--output-dir", type=Path, help="Default: SOURCE_DIR/remaining_all")
+    remaining.add_argument("--splits", nargs="+", choices=SPLITS, default=list(SPLITS))
+    remaining.add_argument("--seed", type=int, default=DEFAULT_SEED)
+    remaining.add_argument("--offline", action="store_true", help="Use local cached parquet only; fail if any requested split/shard is missing")
 
     check = commands.add_parser("check-models", help="Check model IDs, image support, parameters, and live prices")
     check.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -97,6 +108,14 @@ def main(argv=None):
             print(f"Verified: {validation['source_questions']} original + "
                   f"{validation['additional_questions']} new = {validation['combined_questions']} questions; "
                   f"{validation['subjects']} subjects, zero overlapping IDs")
+        elif arguments.command == "prepare-remaining":
+            validation = prepare_remaining(
+                arguments.source_dir, arguments.output_dir or arguments.source_dir / "remaining_all",
+                arguments.exclude_dirs, arguments.splits, arguments.seed, arguments.offline,
+            )
+            print(f"Verified: {validation['source_questions']} source - "
+                  f"{validation['excluded_questions_in_requested_splits']} completed = "
+                  f"{validation['remaining_questions']} remaining questions; zero overlapping IDs")
         elif arguments.command == "check-models":
             config = load_config(arguments.config)
             with api_client(config, require_key=False) as client:
