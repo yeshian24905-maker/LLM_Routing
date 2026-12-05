@@ -63,7 +63,7 @@ function table(block) {
         alignment: header ? (i === 0 ? AlignmentType.LEFT : AlignmentType.CENTER)
           : align[i] === "right" ? AlignmentType.RIGHT : align[i] === "center" ? AlignmentType.CENTER : AlignmentType.LEFT,
         spacing: { before: 0, after: 0 },
-        keepNext: index < last && block.rows.length <= 14,
+        keepNext: (index < last || Boolean(block.note)) && block.rows.length <= 14,
         children: runs(value, { size, bold: header || marked.has(index), color: INK }),
       })],
     })),
