@@ -60,6 +60,21 @@ python -m bandit.domain_compare --empirical-costs
 
 The two domain policies use the subject of each question as its domain, and keep the overall accuracy at the threshold. For each question, they choose the model with the lowest `cost − λ × accuracy`. The accuracy of a model in a domain starts at the model's accuracy over all domains and moves to the domain's own value as data comes in. `λ` grows when the cumulative accuracy falls below the threshold. `pd_*` policies use an upper confidence bound, and `ts_*` policies use Thompson sampling. The command also reports the cheapest routing that reaches each threshold, with and without domains, from all saved outcomes. It writes the results and `tradeoff.png` to `bandit/output/domain-comparison/`. The [bandit guide](bandit/README.md) gives the details.
 
+## Full-MMMU reports, one per algorithm
+
+`final/` holds one English Word report for each of the 13 routing algorithms, computed on all 11,550 questions of `result_all.csv` (option-aware grading, no model calls). To rebuild them:
+
+```powershell
+python -m bandit.online_all                       # 8 online bandit policies, 30 orders x 4 targets
+python -m bandit.direction_trials 1 --output-dir bandit/output/final/directions
+python -m bandit.direction_trials 2 --output-dir bandit/output/final/directions
+python -m bandit.direction_trials 3 --output-dir bandit/output/final/directions
+python -m bandit.final_reports                    # charts and report specs
+node bandit/render_docx.js bandit/output/final/specs final
+```
+
+The Direction runs and the report builder need scikit-learn. The last step needs Node.js with the `docx` package (`npm install docx`).
+
 ## Learned question features
 
 The `question_features` package predicts, for each question, the probability that each model answers it correctly. It reads the question text, the images and simple counts such as the number of images and formulas. The predictions give `bandit.domain_compare` two new inputs: an accuracy prior for each question, and learned groups of questions.
