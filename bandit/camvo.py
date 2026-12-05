@@ -36,6 +36,8 @@ class CaMVo:
             [float(arm in subset) for arm in self.arms] for subset in self.subsets
         ])
         self.priority = tuple(sorted(self.arms, key=lambda arm: (costs[arm], arm)))
+        self.full = self.subsets.index(self.arms)
+        self.last_confidence = float("nan")
         self.inverse = np.tile(np.eye(dimension), (len(costs), 1, 1))
         self.b = np.zeros((len(costs), dimension))
         self.count = np.zeros((len(costs), 2))
@@ -91,8 +93,10 @@ class CaMVo:
         # Eq. (4) uses the subset confidence directly. An entirely uninitialized
         # vote has no positive weight and triggers the full-set fallback.
         eligible = np.flatnonzero((total_weight > 0) & (confidence >= self.delta))
-        subset = self.subsets[int(eligible[0])] if len(eligible) else self.arms
-        return subset, weights, q
+        index = int(eligible[0]) if len(eligible) else self.full
+        # Recorded for reliability diagnostics only; it does not change the decision.
+        self.last_confidence = float(confidence[index])
+        return self.subsets[index], weights, q
 
     def update(self, context, votes, selected, q):
         if len(votes) <= 1 or not selected:
