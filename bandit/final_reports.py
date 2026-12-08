@@ -616,9 +616,8 @@ RESULT_HEADER = ["Policy", "Val. met", "Accuracy", "Δ accuracy vs Gemini, pp [9
 RESULT_WIDTHS = [2.35, 0.55, 0.7, 1.5, 0.6, 1.4, 0.45]
 RESULT_ALIGN = ["left", "center", "right", "right", "right", "right", "right"]
 CI_NOTE = ("10,861 multiple-choice questions, each scored once on its test fold. Δ: paired difference from fixed "
-           "Gemini on the same questions; brackets: 95% paired bootstrap interval over question IDs (2,000 "
-           "resamples). Val. met: folds (of 5) whose validation fold reached the goal. Calls: models asked per "
-           "question.")
+           "Gemini, with a 95% bootstrap CI over questions. Val. met: validation folds (of 5) that reached the goal. "
+           "Calls: models asked per question.")
 
 
 def ci_pp(a):
@@ -663,8 +662,8 @@ def result_table(rows, note=CI_NOTE, highlight=(), header=None):
 def open_table(d, items, note):
     rows = [gemini_row(d, "open")] + [result_row(d, m, g, name, "open") for name, m, g in items]
     return result_table(rows, note=(
-        f"{count(d.s['open'])} open-ended questions; answers count as equal when their normalised strings match. "
-        f"Δ and intervals as above, against Gemini on the same open-ended questions. {note}").strip())
+        f"{count(d.s['open'])} open-ended questions (normalised string match); Δ against Gemini on the same "
+        f"questions. {note}").strip())
 
 
 def selection_table(d, items, note=""):
@@ -677,10 +676,9 @@ def selection_table(d, items, note=""):
     return {"t": "table", "header": ["Policy", *(f"{m} %" for m in MODELS), "Calls", f"Rescued (of {pool})",
                                      "Rescue recall", "Lost"],
             "rows": rows, "widths": [2.35, 0.55, 0.55, 0.6, 0.6, 0.5, 0.8, 0.7, 0.5], "size": 15,
-            "note": ("Model columns: share of multiple-choice questions on which the policy asked that model. Rescued: "
-                     f"rescue cases (Gemini wrong, another model right; {pool} in all) that the policy answers "
-                     "correctly. Lost: questions Gemini answers correctly but the policy does not. Accuracy minus "
-                     f"Gemini's accuracy = (rescued − lost) / {count(d.s['multiple_choice'])}. " + note).strip()}
+            "note": ("Model %: share of questions on which that model was asked. Rescued: rescue cases answered "
+                     "correctly. Lost: Gemini right, policy wrong. Accuracy − Gemini's accuracy = (rescued − lost) / "
+                     f"{count(d.s['multiple_choice'])}. " + note).strip()}
 
 
 def recorded_range(d, items):
@@ -691,70 +689,33 @@ def recorded_range(d, items):
 def limitation_bullets(d, extra=()):
     pool = d.r("Fixed Gemini")["rescue_pool"]
     return [
-        f"**Manual audit not yet done.** The plan asks for a manual check of the Gemini rescue questions and of "
-        f"ambiguous open-ended labels. On the full dataset these are the {pool} multiple-choice rescue cases and "
-        f"{count(d.s['review_flags'])} saved answers flagged for review (all open-ended answers and answers not "
-        "parsed from an answer tag). A grading error there changes rescue counts directly.",
-        "**Split.** Five-fold cross-fitting replaces the plan's single 1,800/600/600 split, with the same 60/20/20 "
-        "proportions and the same rule that validation selects and test scores once (see the protocol).",
+        f"**Manual audit not done** for the {pool} rescue cases and {count(d.s['review_flags'])} flagged answers.",
+        "**Five folds** replace the plan's single 1,800/600/600 split (same 60/20/20 proportions).",
         *extra,
-        "One dataset and one price list; the saved answers are one sample per model and question.",
+        "One dataset, one price list, one saved answer per model and question.",
     ]
 
 
 def offline_setup(d, extra):
     s = d.s
-    fixed = {m: d.r(f"Fixed {m}") for m in MODELS}
-    opened = {m: d.r(f"Fixed {m}", None, "open") for m in MODELS}
-    subject, subject_open = d.r(SUBJECT), d.r(SUBJECT, None, "open")
-    pool = fixed["Gemini"]["rescue_pool"]
-    rows = [[m, pct(fixed[m]["accuracy"]), pct(opened[m]["accuracy"]), usd(fixed[m]["cost"]),
-             f"${fixed[m]['cost'] / 1000:.5f}"] for m in MODELS]
-    rows.append(["Best model per subject (training folds only)", pct(subject["accuracy"]),
-                 pct(subject_open["accuracy"]), usd(subject["cost"]), f"${subject['cost'] / 1000:.5f}"])
-    rows.append(["Question-level oracle (unattainable reference)", pct(s["oracle"][MC]), pct(s["oracle"]["open"]),
-                 "–", "–"])
+    gem = d.r("Fixed Gemini")
     return [
-        {"t": "h1", "text": "Data and evaluation protocol"},
-        {"t": "p", "text": (
-            "**Data.** The plan was written for a 3,000-question sample. At the supervisor's request the study was "
-            f"extended to the full MMMU test set: {count(s['questions'])} questions, {count(s['multiple_choice'])} "
-            f"multiple-choice and {count(s['open'])} open-ended, with one saved answer per question from each of four "
-            f"models in result_all.csv ({count(s['saved_answers'])} answers, option-aware grading). As the plan asks, "
-            "the main results use the multiple-choice questions; open-ended questions are reported separately, "
-            "because string matching makes their votes less reliable.")},
-        {"t": "p", "text": (
-            "**Held-out split.** The questions are divided once into five folds, stratified by subject and question "
-            "format; every question ID's fold is saved in artifacts/full_mmmu/folds.csv. For test fold k, fold k+1 "
-            "is the validation fold and the other three are training folds, the plan's 60/20/20 proportions. "
-            "Training folds fit predictors, reliabilities and vote weights. The validation fold alone selects every "
-            "setting: the cheapest setting whose validation accuracy on multiple-choice questions reaches the goal, "
-            "or the most accurate one if none does. The locked setting is refitted on all four non-test folds and "
-            "run once on the test fold. Each question is a test question exactly once, so every result is held-out "
-            "on all 10,861 multiple-choice questions instead of 600, and no method or setting was chosen from test "
-            f"accuracy. {extra}")},
-        {"t": "p", "text": (
-            "**Hidden answers.** A policy receives only a question index and an ask function. ask(m) reveals model m's "
-            "saved answer and records the query; reference answers and correctness labels are never passed to a "
-            "policy. The replay rejects any returned answer that was not queried, and the network is disabled "
-            f"({s['network_attempts']} connections). The unit test bandit/tests/test_hidden_labels.py runs the cascade "
-            "and CaMVo on a data object that fails on any label access, and checks that two datasets with opposite "
-            "labels give identical decisions. Labels are used only by the scorer and, where stated, to fit on "
-            "training folds.")},
-        {"t": "p", "text": (
-            "**Invalid answers.** A request error, a blank reply or a multiple-choice answer outside the listed options "
-            "is an empty vote, an abstention: votes and CaMVo ignore it, the cascade escalates to the next model, and "
-            "an empty final answer is scored wrong.")},
-        {"t": "p", "text": (
-            "**Cost convention.** Each model has one fixed price, its mean recorded charge per question; a policy pays "
-            "for the models it actually queries. Prompt-specific recorded charges are reported as a sensitivity "
-            "check. **Uncertainty:** paired differences from fixed Gemini on the same questions, with 95% bootstrap "
-            f"intervals over question IDs. **Rescue cases:** the {pool} multiple-choice questions that Gemini gets "
-            f"wrong and at least one other model gets right; rescue recall = rescued / {pool}.")},
-        {"t": "table", "header": ["Baseline", "Accuracy (multiple-choice)", "Accuracy (open-ended)", "USD / 1k",
-                                  "USD / question"], "rows": rows,
-         "widths": [2.6, 1.15, 1.15, 0.8, 0.95], "size": 16,
-         "note": "Models in ascending price. The oracle counts a question as right if any model is right."},
+        {"t": "h1", "text": "Setup"},
+        {"t": "bullets", "items": [
+            f"**Data.** Full MMMU at the supervisor's request (the plan had 3,000 questions): "
+            f"{count(s['questions'])} questions, {count(s['multiple_choice'])} multiple-choice (main results) and "
+            f"{count(s['open'])} open-ended (reported separately).",
+            "**Split.** Five folds stratified by subject and format (artifacts/full_mmmu/folds.csv). Each test fold "
+            "has three training folds and one validation fold (60/20/20). Validation picks every setting, the "
+            f"cheapest that reaches the goal; each test fold is scored once. {extra}",
+            "**Hidden answers.** A policy sees only the saved answers of the models it asks; labels are never passed "
+            "to it (bandit/tests/test_hidden_labels.py). An invalid answer counts as an abstention.",
+            "**Cost.** One fixed price per model (its mean recorded charge), paid only for models asked; recorded "
+            "charges are a sensitivity check.",
+            f"**Comparison.** Δ is the paired difference from fixed Gemini ({pct(gem['accuracy'])}, "
+            f"{usd(gem['cost'])} per 1,000) with a 95% bootstrap CI. Rescue cases: the {gem['rescue_pool']} questions "
+            f"Gemini misses and another model gets right (oracle {pct(s['oracle'][MC])}).",
+        ]},
     ]
 
 
@@ -799,10 +760,6 @@ def name_of(method, g):
     return f"{'logistic regression' if method == LR else 'gradient boosting'} at the {tl(g)} goal"
 
 
-def both(first, second):
-    return f"{first} folds each" if first == second else f"{first} and {second} folds"
-
-
 def report_contextual(d1):
     s = d1.s
     goals = DIRECTION_GOALS
@@ -838,17 +795,12 @@ def report_contextual(d1):
              for (m, f) in quality]
     blocks = [
         {"t": "callout", "title": "Bottom line.", "text": (
-            "As the plan specifies, the primary router is logistic regression on the listed pre-query features with "
-            "the cost-penalty rule; gradient boosting is the second baseline. On the 10,861 held-out multiple-choice "
-            "questions the router trades accuracy for cost along a smooth curve, but it is never more accurate than "
-            f"fixed Gemini ({pct(gem['accuracy'])}, {usd(gem['cost'])} per 1,000 questions): every paired interval "
-            f"lies below zero. Aimed at 88% it gives **{pct(a88['accuracy'])} for {usd(a88['cost'])}** "
-            f"({pp(a88['delta_accuracy'])}, {1 - a88['cost'] / gem['cost']:.0%} cheaper); aimed at 90% "
-            f"**{pct(a90['accuracy'])} for {usd(a90['cost'])}** ({pp(a90['delta_accuracy'])}, "
-            f"{1 - a90['cost'] / gem['cost']:.0%} cheaper), a goal met on validation in only {val_met(d1.row(LR, 0.9))} "
-            f"folds. The predictors barely find Gemini's {pool} rescue cases: rescue recall is "
-            f"{pct(a88['rescue_recall'], 0)} at the 88% goal, and only {pct(a88['rescue_precision'], 1)} of the "
-            "questions sent away from Gemini are rescues.")},
+            f"The router saves money but is never more accurate than fixed Gemini ({pct(gem['accuracy'])}, "
+            f"{usd(gem['cost'])} per 1,000 questions). Aimed at 88% it gives **{pct(a88['accuracy'])} for "
+            f"{usd(a88['cost'])}** ({pp(a88['delta_accuracy'])}, {1 - a88['cost'] / gem['cost']:.0%} cheaper); aimed "
+            f"at 90%, **{pct(a90['accuracy'])} for {usd(a90['cost'])}** ({pp(a90['delta_accuracy'])}). The reason: "
+            f"pre-query features cannot predict Gemini's mistakes (rescue AUC {min(rescue_auc):.2f}–"
+            f"{max(rescue_auc):.2f}).")},
         {"t": "kpis", "items": [
             {"value": pct(a88["accuracy"]), "label": f"Logistic regression, goal 88% ({usd(a88['cost'])})"},
             {"value": pct(a90["accuracy"]), "label": f"Logistic regression, goal 90% ({usd(a90['cost'])})"},
@@ -857,89 +809,64 @@ def report_contextual(d1):
             {"value": pct(a88["rescue_recall"], 0), "label": f"Rescue recall at goal 88% (precision "
              f"{pct(a88['rescue_precision'], 1)})"},
         ]},
-        {"t": "h1", "text": "How the router works"},
+        {"t": "h1", "text": "Method"},
         {"t": "p", "text": (
-            "For each model the router trains a classifier on the training folds that predicts P(model m answers "
-            "question q correctly) from features known before any model is called; probabilities are calibrated with "
-            "a sigmoid (3-fold). The router then asks exactly one model per question:")},
-        {"t": "formula", "text": "Penalty rule (primary):   choose argmaxₘ  P(q, m) − λ · costₘ / max cost"},
-        {"t": "formula", "text": "Threshold rule:   choose the cheapest m with P(q, m) ≥ s, else the most likely m"},
-        {"t": "bullets", "items": [
-            "λ (161 values) or s (52 values) is chosen on the validation fold as the cheapest value whose validation "
-            "accuracy reaches the goal (85%, 88% or 90%).",
-            "**Estimators:** L2 logistic regression (first baseline) and small gradient-boosted trees (80 "
-            "iterations, 8 leaves; second baseline).",
-            "**Listed features (primary):** subject; number of images; prompt length; numbers of equations, numbers "
-            "and answer choices; images in the options; input tokens per model; mean and longest option length; "
-            "mention of a table; total image megapixels and largest image side. OCR-text length is not used: it "
-            "cannot be recovered offline.",
-            "**Ablations (appendix):** a smaller earlier feature set, the listed features plus a 32-dimension "
-            "TF-IDF/SVD text embedding fitted on the training folds, and the threshold rule: 12 variants in all.",
-        ]},
-        *offline_setup(d1, "Router goals: 85%, 88% and 90%."),
-        {"t": "h1", "text": "Results on multiple-choice questions"},
+            "For each model, a classifier trained on the training folds predicts P(correct) from features known "
+            "before any call: subject, image count and size, prompt and option lengths, counts of equations, numbers "
+            "and choices, input tokens and table mentions. OCR length cannot be recovered offline. The router asks "
+            "one model:")},
+        {"t": "formula", "text": "choose argmaxₘ  P(q, m) − λ · costₘ / max cost"},
+        {"t": "p", "text": (
+            "λ is the cheapest value that reaches the goal on validation. The primary router is logistic regression, "
+            "as fixed by the plan; gradient boosting is the second baseline. The threshold rule and other feature "
+            "sets are in the appendix.")},
+        *offline_setup(d1, "Goals: 85%, 88%, 90%."),
+        {"t": "h1", "text": "Results"},
         result_table(rows, highlight=(3, 4)),
-        image(frontier_chart(d1), "Figure 1. Accuracy–cost frontier of the two routers as the penalty λ varies "
-              "(out-of-fold predictions on the 10,861 multiple-choice questions; descriptive only, not used to "
-              "choose λ). Dots on the curves: the locked test results at the 85%, 88% and 90% goals. Dotted line: "
-              "fixed Gemini; dashed line: oracle.", 3.05),
-        {"t": "h2", "text": "Which models the router picks, and whom it rescues"},
+        image(frontier_chart(d1), "Figure 1. Accuracy–cost frontier as λ varies (descriptive only, not used to "
+              "choose λ). Dots: locked test results at the 85%, 88% and 90% goals. Dotted line: Gemini; dashed "
+              "line: oracle.", 3.05),
+        {"t": "h2", "text": "Model choice and rescues"},
         selection_table(d1, routers + [("Best model per subject", SUBJECT, None)]),
         {"t": "p", "text": (
-            f"At the 88% goal the logistic router sends {pct(away, 0)} of questions away from Gemini. It recovers "
-            f"{a88['rescued']:.0f} rescue cases there but loses {a88['lost']:.0f} questions Gemini had right; the net, "
-            f"{a88['rescued'] - a88['lost']:+.0f} questions, is exactly its {pp(a88['delta_accuracy'])} gap. Rescue "
-            f"precision (rescues among questions sent elsewhere) is {pct(a88['rescue_precision'], 1)} for logistic "
-            f"regression and {pct(gb[0.88]['rescue_precision'], 1)} for gradient boosting, below the "
-            f"{pct(min(chance), 1)}–{pct(max(chance), 1)} obtained by sending every question to Haiku, Luna or Sonnet: "
-            "the router moves the easy questions, on which Gemini is rarely wrong.")},
-        {"t": "h2", "text": "How well the correctness predictors rank questions"},
+            f"At 88%, {pct(away, 0)} of questions go to cheaper models: {a88['rescued']:.0f} rescues gained, "
+            f"{a88['lost']:.0f} Gemini-correct questions lost (net {a88['rescued'] - a88['lost']:+.0f} = "
+            f"{pp(a88['delta_accuracy'])}). Rescue precision is {pct(a88['rescue_precision'], 1)}, below the "
+            f"{pct(min(chance), 1)}–{pct(max(chance), 1)} from sending every question to one cheaper model: the "
+            "router moves easy questions, not Gemini's mistakes.")},
+        {"t": "h2", "text": "Predictor quality"},
         {"t": "table", "header": ["Estimator, features", *(f"AUC {m}" for m in MODELS), "Rescue AUC"],
          "rows": qrows, "widths": [2.8, 0.8, 0.8, 0.8, 0.8, 0.9], "size": 15,
-         "note": f"Out-of-fold, multiple-choice questions. AUC 0.5 = chance. Rescue AUC: how well the predicted "
-                 f"advantage of the best other model over Gemini ranks the {pool} rescue cases."},
+         "note": f"Out-of-fold, multiple-choice. 0.5 = chance. Rescue AUC: how well the predictions rank the {pool} "
+                 "rescue cases."},
         {"t": "h2", "text": "Open-ended questions"},
         open_table(d1, [(label, m, g) for label, m, g in routers if g != 0.85] +
                    [("Best model per subject", SUBJECT, None), ("Fixed Sonnet", "Fixed Sonnet", None)],
                    "Settings locked on multiple-choice validation."),
-        {"t": "h2", "text": "Sensitivity to the cost convention"},
-        {"t": "p", "text": (
-            f"With prompt-specific recorded charges instead of fixed mean prices, the routers' costs change by "
-            f"{100 * lo:+.0f}% to {100 * hi:+.0f}% and Gemini's by {100 * gem_rec:+.0f}%. No comparison changes sign. "
-            "The few queried answers without a recorded charge count as zero.")},
         {"t": "h1", "text": "Key findings"},
         {"t": "bullets", "items": [
-            f"**No accuracy gain over Gemini.** At every goal both routers are below fixed Gemini, with the whole "
-            f"95% interval below zero; the closest is {closest[0]} ({ci_pp(closest[1])} pp).",
-            f"**Real savings, paid in accuracy.** Aimed at 88%, logistic regression saves "
-            f"{1 - a88['cost'] / gem['cost']:.0%} of Gemini's cost for {100 * -a88['delta_accuracy']:.1f} points; "
-            f"aimed at 90%, {1 - a90['cost'] / gem['cost']:.0%} for {100 * -a90['delta_accuracy']:.2f} points.",
-            f"**Goals.** The 85% and 88% goals are met on validation in "
-            f"{both(val_met(d1.row(LR, 0.85)), val_met(d1.row(LR, 0.88)))} and land close on test "
-            f"({pct(lr[0.85]['accuracy'])}, {pct(a88['accuracy'])}); 90% is met on validation in "
-            f"{val_met(d1.row(LR, 0.9))} folds and on test by none of the 12 variants (best {pct(max(accs[0.9]))}).",
-            f"**Why: the features do not predict Gemini's mistakes.** Correctness AUCs are {min(aucs):.2f}–"
-            f"{max(aucs):.2f} and rescue AUC {min(rescue_auc):.2f}–{max(rescue_auc):.2f}, at or below chance. Each "
-            "question moved away from Gemini is more often a loss than a rescue.",
-            f"**Topic-only routing is no better.** The best model per subject (training folds) picks Gemini on "
-            f"{pct(subj['query_rates']['Gemini'], 0)} of questions: {pct(subj['accuracy'])} ({ci_pp(subj)} pp) "
-            f"for {usd(subj['cost'])}.",
-            f"**Model and features matter little.** Gradient boosting is within "
-            f"{100 * max(abs(gb[g]['accuracy'] - lr[g]['accuracy']) for g in goals):.2f} points of logistic regression "
-            f"at every goal, and the 12 variants span at most {100 * max(max(v) - min(v) for v in accs.values()):.1f} "
-            "points at any goal (appendix).",
+            f"**No gain over Gemini.** Every interval is below zero; the closest is {closest[0]} "
+            f"({ci_pp(closest[1])} pp).",
+            f"**Savings cost accuracy.** At 88% the router is {1 - a88['cost'] / gem['cost']:.0%} cheaper for "
+            f"{100 * -a88['delta_accuracy']:.1f} points less; at 90%, {1 - a90['cost'] / gem['cost']:.0%} cheaper "
+            f"for {100 * -a90['delta_accuracy']:.2f} points. The 90% goal is met on validation in only "
+            f"{val_met(d1.row(LR, 0.9))} folds and by no variant on test (best {pct(max(accs[0.9]))}).",
+            f"**Why.** Correctness AUC is {min(aucs):.2f}–{max(aucs):.2f}; rescue AUC is {min(rescue_auc):.2f}–"
+            f"{max(rescue_auc):.2f}, at or below chance.",
+            f"**Other choices change little.** Subject-only routing reaches {pct(subj['accuracy'])} by picking "
+            f"Gemini {pct(subj['query_rates']['Gemini'], 0)} of the time. Gradient boosting is within "
+            f"{100 * max(abs(gb[g]['accuracy'] - lr[g]['accuracy']) for g in goals):.2f} points of logistic "
+            f"regression, and the 12 variants within {100 * max(max(v) - min(v) for v in accs.values()):.1f} points.",
+            f"**Recorded charges** change the routers' costs by {100 * lo:+.0f}% to {100 * hi:+.0f}% (Gemini's by "
+            f"{100 * gem_rec:+.0f}%); no conclusion changes.",
         ]},
         {"t": "h1", "text": "Limitations"},
-        {"t": "bullets", "items": limitation_bullets(d1, (
-            "Input-token counts come from the saved responses; they are fixed by the prompt and so known before a "
-            "call, but are computed by each provider's tokenizer.",
-        ))},
+        {"t": "bullets", "items": limitation_bullets(d1)},
         {"t": "h1", "text": "Appendix: all 12 router variants"},
         {"t": "table", "header": ["Estimator, features, rule", *(f"Goal {tl(g)}" for g in goals)],
          "rows": variant_rows, "widths": [3.0, 1.35, 1.35, 1.35], "size": 15,
-         "note": "Each cell: multiple-choice accuracy · USD per 1,000 questions · validation folds meeting the goal. "
-                 "Shown for completeness: no variant was chosen from this table; the primary router was fixed in "
-                 "advance by the plan."},
+         "note": "Each cell: accuracy · USD per 1,000 · validation folds meeting the goal. For completeness only: "
+                 "no variant was chosen from this table."},
         reproduce("python -m bandit.direction_trials 1 --output-dir bandit/output/final/directions"),
     ]
     return spec("09_Contextual_Router.docx", "Contextual router (Direction 1)", OFFLINE_SUB, blocks,
@@ -969,22 +896,15 @@ def report_multi(d2, d3):
                 for e in endings]
     tie = d2.r(cascades[1][0])
     gemini_first = [d2.r(m)["cost"] for m, _ in cascades if "Gemini first" in m or "+ Gemini" in m]
-    hurt = ", ".join(f"{x['subject'].replace('_', ' ')} ({x['gained'] - x['lost']:+d})" for x in s["by_subject"][:3])
     thresholds = {g: [x["threshold"] for x in d2.row(STOP, g)["settings"]] for g in DIRECTION_GOALS}
     chosen = d2.row(CASCADE)["settings"]
     endings_chosen = sorted({x["ending"] for x in chosen})
-    weights_chosen = sorted({x["tie_break_weights"] for x in chosen})
     v_acc = [x["validation"]["accuracy"] for x in chosen]
     v_cost = [x["validation"]["cost"] for x in chosen]
     a90 = ls[0.9]
-    extra = a90["escalation"] - casc["escalation"]
-    trusted_wrongly = (a90["false_escalation"] * a90["escalation"]
-                       - casc["false_escalation"] * casc["escalation"]) / extra
     haiku_rec, luna_rec = d2.r("Fixed Haiku")["recorded_cost"], d2.r("Fixed Luna")["recorded_cost"]
     escalated_charge = (casc["recorded_cost"] - haiku_rec - luna_rec) / casc["query_rates"]["Gemini"]
     gem_rec = gem["recorded_cost"]
-    vote_gap = max(abs(v["recorded_cost"] / v["cost"] - 1) for v in (three, four))
-    vote_gap = math.ceil(100 * vote_gap) / 100
 
     agreement_rows = [[x["models"], pct(x["agreement"], 1), count(x["agreements"]), pct(x["accuracy_when_agree"], 1)]
                       for x in s["agreement"]]
@@ -999,7 +919,7 @@ def report_multi(d2, d3):
         result_row(d2, "Fixed three-model vote", name="Three-model vote (Haiku, Luna, Gemini)"),
         result_row(d2, "Four-model weighted vote", name="Four-model weighted plurality"),
         result_row(d2, CASCADE, name="Agreement cascade (Haiku + Luna first)"),
-        *(result_row(d2, STOP, g, f"Learned-stop cascade, goal {tl(g)} (extension)") for g in DIRECTION_GOALS),
+        *(result_row(d2, STOP, g, f"Learned-stop cascade, goal {tl(g)} (extension)") for g in DIRECTION_GOALS[1:]),
         *(result_row(d2, f"Fixed {m}", name=f"Fixed {m}") for m in ("Sonnet", "Haiku", "Luna")), oracle_row(d2),
     ]
     irows = [[x["models"], pct(x["majority_right_independent"]), pct(x["majority_right_observed"]),
@@ -1011,11 +931,12 @@ def report_multi(d2, d3):
     # Cost-accuracy map: single models, votes, cascades and the learned-stop path (multiple-choice).
     vote_color, cascade_color, stop_color = FAMILY_COLORS[1], FAMILY_COLORS[0], FAMILY_COLORS[2]
     fig, ax = plt.subplots(figsize=(WIDTH, 2.9))
-    offsets = {"Haiku": (6, -3), "Luna": (6, -6), "Gemini": (6, 2), "Sonnet": (6, -3)}
+    offsets = {"Haiku": (-2, 6), "Luna": (6, -6), "Gemini": (6, 2), "Sonnet": (6, -3)}
     for m in MODELS:
         r = d2.r(f"Fixed {m}")
         ax.scatter(r["cost"], 100 * r["accuracy"], s=32, color=INK, zorder=3)
-        ax.annotate(m, (r["cost"], 100 * r["accuracy"]), xytext=offsets[m], textcoords="offset points", fontsize=7)
+        ax.annotate(m, (r["cost"], 100 * r["accuracy"]), xytext=offsets[m], textcoords="offset points", fontsize=7,
+                    ha="right" if offsets[m][0] < 0 else "left")
     for method, label, off in (("Fixed three-model vote", "Three-model vote", (5, 5)),
                                ("Four-model weighted vote", "Four-model weighted plurality", (-6, -11))):
         r = d2.r(method)
@@ -1044,18 +965,12 @@ def report_multi(d2, d3):
 
     blocks = [
         {"t": "callout", "title": "Bottom line.", "text": (
-            "On the 10,861 held-out multiple-choice questions, asking more than one model never beats fixed Gemini "
-            f"({pct(gem['accuracy'])}, {usd(gem['cost'])} per 1,000 questions). The planned **Haiku + Luna cascade** "
-            f"gives **{pct(casc['accuracy'])} for {usd(casc['cost'])}** ({ci_pp(casc)} pp, "
-            f"{1 - casc['cost'] / gem['cost']:.0%} cheaper): it escalates {pct(casc['escalation'], 1)} of questions to "
-            f"Gemini, far below the {pct(s['break_even_escalation'], 1)} break-even, and returns exactly the "
-            f"three-model vote's answers at {casc['cost'] / three['cost']:.0%} of its cost. The four-model weighted "
-            f"plurality reaches {pct(four['accuracy'])} for {usd(four['cost'])}. Errors are strongly correlated: "
-            f"three models are all wrong {min(ratios):.0f}–{max(ratios):.0f} times more often than independence "
-            f"predicts, so agreement is often confidently wrong. A learned stopping rule (extension) aimed at 90% "
-            f"reaches {pct(a90['accuracy'])} for {usd(a90['cost'])}, statistically tied with Gemini "
-            f"({ci_pp(a90)} pp), but with recorded charges its saving shrinks to "
-            f"{1 - a90['recorded_cost'] / gem_rec:.0%}.")},
+            f"No multi-model policy beats fixed Gemini ({pct(gem['accuracy'])}, {usd(gem['cost'])} per 1,000 "
+            f"questions). The planned **Haiku + Luna cascade** gives **{pct(casc['accuracy'])} for "
+            f"{usd(casc['cost'])}** ({pp(casc['delta_accuracy'])}, {1 - casc['cost'] / gem['cost']:.0%} cheaper). It "
+            f"returns the three-model vote's answers at {casc['cost'] / three['cost']:.0%} of that vote's cost. "
+            f"Agreement is not proof: three models are all wrong together {min(ratios):.0f}–{max(ratios):.0f}× more "
+            "often than if their errors were independent.")},
         {"t": "kpis", "items": [
             {"value": pct(casc["accuracy"]), "label": f"Haiku + Luna cascade ({usd(casc['cost'])})"},
             {"value": pct(casc["escalation"], 1), "label": f"Escalated to Gemini (break-even "
@@ -1064,131 +979,93 @@ def report_multi(d2, d3):
             {"value": pct(cond["accuracy_when_agree"], 1), "label": f"Accuracy when Haiku and Luna agree "
              f"({pct(cond['agreement_rate'], 0)} of questions)"},
         ]},
-        {"t": "h1", "text": "How the policies work"},
-        {"t": "p", "text": (
-            "The policies may ask several models about the same question and return one of their answers. They see "
-            "only the saved answers of the models they ask, and they pay only for those models.")},
+        {"t": "h1", "text": "Policies"},
         {"t": "bullets", "items": [
-            "**Agreement cascade (the plan's initial cascade).** 1) Ask Haiku and Luna. 2) If they give the same valid "
-            "answer, return it. 3) If they disagree or either answer is invalid, ask Gemini. 4) If Gemini agrees with "
-            "one of them, return that two-to-one majority. 5) If all three differ, either return Gemini's answer "
-            "(Gemini fallback) or ask Sonnet and return the weighted plurality (Sonnet tie-break).",
-            "**Alternative starting pairs.** The same rule starting from Haiku + Gemini or Luna + Gemini.",
-            "**Three-model vote.** Ask Haiku, Luna and Gemini on every question; plurality answer, ties to the "
-            "model with the highest training-fold accuracy.",
-            "**Four-model weighted plurality.** Ask all four; each vote weighted by its model's training-fold "
-            "accuracy; the same predefined tie-break order.",
-            "**Learned-stop cascade (extension, not in the plan).** As the agreement cascade, but a Haiku–Luna "
-            "agreement stops the cascade only when a classifier trusts it; otherwise Gemini is asked and decides.",
+            "**Agreement cascade (plan).** Ask Haiku and Luna; if they give the same valid answer, stop. Otherwise "
+            "ask Gemini and return the two-to-one majority. If all three differ, return Gemini's answer (fallback) "
+            "or ask Sonnet (tie-break).",
+            "**Alternative starting pairs:** Haiku + Gemini and Luna + Gemini.",
+            "**Votes:** a three-model vote (Haiku, Luna, Gemini), and a four-model plurality weighted by training "
+            "accuracy with a fixed tie-break.",
+            "**Learned stop (extension):** stop on a Haiku–Luna agreement only if a classifier trusts it, using "
+            "the two responses' tokens and latency (known after those calls).",
         ]},
-        *offline_setup(d2, "For the cascade, validation selects the ending and the tie-break weights; for the "
-                           "learned stop, the threshold for each goal. The votes need no tuning."),
+        *offline_setup(d2, "Tuned here: the cascade ending and the learned-stop threshold."),
         {"t": "h1", "text": "Agreement between models"},
         {"t": "table", "header": ["Models", "All give the same answer", "Questions", "Accuracy when they agree"],
          "rows": agreement_rows, "widths": [2.6, 1.4, 1.0, 1.5], "size": 15, "highlight": [2],
-         "note": "Every pair and every three-model subset, on the 10,861 multiple-choice questions; an empty "
-                 "(invalid) answer never counts as agreement."},
+         "note": "Every pair and trio, multiple-choice; an invalid answer never counts as agreement."},
         {"t": "p", "text": (
             f"Haiku and Luna agree on {pct(cond['agreement_rate'], 1)} of questions and are then right "
-            f"{pct(cond['accuracy_when_agree'], 1)} of the time, while Gemini is right on "
-            f"{pct(cond['gemini_when_agree'], 1)} of the same questions. When they disagree Gemini is right on "
-            f"{pct(cond['gemini_when_disagree'], 1)}. Stopping on agreement therefore loses {count(cond['lost'])} "
-            f"questions (pair wrong, Gemini right) and gains {count(cond['gained'])} (pair right, Gemini wrong); the "
-            f"largest net losses are in {hurt}.")},
-        {"t": "h1", "text": "Cascade results"},
+            f"{pct(cond['accuracy_when_agree'], 1)} of the time, but Gemini alone is right on "
+            f"{pct(cond['gemini_when_agree'], 1)} of those questions. Stopping on agreement loses "
+            f"{count(cond['lost'])} questions and gains {count(cond['gained'])}.")},
+        {"t": "h1", "text": "Cascade"},
         {"t": "p", "text": (
-            f"**Validation.** In every fold, validation chose the {' / '.join(endings_chosen)} ending with "
-            f"{' / '.join(weights_chosen)} tie-break weights. The chosen cascade scored {pct(min(v_acc), 1)}–"
-            f"{pct(max(v_acc), 1)} on the five validation folds at {usd(min(v_cost))}–{usd(max(v_cost))} per 1,000 "
-            "questions.")},
+            f"Validation chose the {' / '.join(endings_chosen)} ending in every fold "
+            f"({pct(min(v_acc), 1)}–{pct(max(v_acc), 1)}, {usd(min(v_cost))}–{usd(max(v_cost))} on validation).")},
         {"t": "table", "header": ["Starting pair, then; ending", "Accuracy", "Δ vs Gemini, pp [95% CI]", "USD / 1k",
                                   "Calls", "Gemini asked", "Sonnet asked", "Escalated", "Escalated, pair had it"],
          "rows": cascade_rows, "widths": [2.35, 0.65, 1.35, 0.55, 0.45, 0.6, 0.6, 0.65, 0.75], "size": 15,
          "highlight": [0],
-         "note": "Test folds, multiple-choice questions. Escalated: a third model was asked. Last column: escalated "
-                 "questions on which one of the first two models was already right; after a disagreement the "
-                 "cascade cannot know which one, so only escalated agreements could have been avoided."},
-        {"t": "p", "text": (
-            f"**Starting pair.** All three starting pairs return identical answers (a two-of-three majority does not "
-            f"depend on the order of asking), so the cheap pair first is strictly best: pairs that include Gemini "
-            f"cost {usd(min(gemini_first))}–{usd(max(gemini_first))}. **Ending.** The Sonnet tie-break asks Sonnet on "
-            f"{pct(tie['query_rates']['Sonnet'], 1)} of questions and lowers accuracy to {pct(tie['accuracy'])}, so "
-            "validation rejects it.")},
-        {"t": "p", "text": (
-            f"**Break-even.** The Haiku + Luna pair costs {usd(s['pair_cost'])} per 1,000 questions "
-            f"(${s['pair_cost'] / 1000:.6f} per question; the plan estimated $0.000802 on the 3,000-question sample). "
-            f"The cascade stays cheaper than fixed Gemini while fewer than {pct(s['break_even_escalation'], 1)} of "
-            f"questions are escalated (plan: about 72.5%); it escalates {pct(casc['escalation'], 1)}.")},
+         "note": "Test folds, multiple-choice. Escalated: a third model was asked. Last column: escalated questions "
+                 "on which one of the first two models was already right."},
+        {"t": "bullets", "items": [
+            "**Starting pair.** All three pairs return identical answers, so asking the cheap pair first is best; "
+            f"pairs with Gemini cost {usd(min(gemini_first))}–{usd(max(gemini_first))}.",
+            f"**Ending.** The Sonnet tie-break lowers accuracy to {pct(tie['accuracy'])}, so validation rejects it.",
+            f"**Break-even.** The cascade is cheaper than Gemini while fewer than "
+            f"{pct(s['break_even_escalation'], 1)} of questions escalate (plan: 72.5%); it escalates "
+            f"{pct(casc['escalation'], 1)}.",
+        ]},
         {"t": "h1", "text": "Comparison with votes and baselines"},
         result_table(comparison, highlight=(4,)),
-        image(chart, "Figure 1. Accuracy against cost on multiple-choice questions. Raising the learned-stop goal "
-                     "moves the cascade toward fixed Gemini; no multi-model policy rises above Gemini.", 2.95),
-        {"t": "h2", "text": "Which models are asked, and whom the policies rescue"},
+        image(chart, "Figure 1. Accuracy against cost, multiple-choice. No multi-model policy rises above Gemini.",
+              2.95),
+        {"t": "h2", "text": "Model use and rescues"},
         selection_table(d2, [("Three-model vote", "Fixed three-model vote", None),
                              ("Four-model weighted plurality", "Four-model weighted vote", None),
                              ("Agreement cascade", CASCADE, None),
                              ("Agreement cascade, Sonnet tie-break", cascades[1][0], None),
-                             *((f"Learned stop, goal {tl(g)}", STOP, g) for g in DIRECTION_GOALS)]),
-        {"t": "h1", "text": "Why asking more models does not help"},
+                             *((f"Learned stop, goal {tl(g)}", STOP, g) for g in DIRECTION_GOALS[1:])]),
+        {"t": "h1", "text": "Why more votes do not help"},
         {"t": "p", "text": (
-            "A vote helps only when models make different mistakes. These models do not: their 0/1 errors correlate "
-            f"at {min(corr.values()):.2f}–{max(corr.values()):.2f}, and on questions where Gemini is the only model "
-            "that is right, the weaker models outvote it.")},
+            f"Votes help only if models make different mistakes. Here their errors correlate at "
+            f"{min(corr.values()):.2f}–{max(corr.values()):.2f}.")},
         {"t": "table", "header": ["Three models", "Majority right if independent", "Majority right (observed)",
                                   "All wrong if independent", "All wrong (observed)"], "rows": irows,
          "widths": [1.9, 1.2, 1.2, 1.2, 1.2], "size": 15,
-         "note": "Multiple-choice questions. 'If independent' assumes each model errs independently at its own rate."},
-        {"t": "h1", "text": "Learned-stop cascade (extension)"},
+         "note": "Multiple-choice. 'If independent': each model errs independently at its own rate."},
+        {"t": "h1", "text": "Learned stop (extension)"},
         {"t": "p", "text": (
-            "A logistic regression (C = 0.5), trained on training-fold questions where Haiku and Luna agree, predicts "
-            "whether their shared answer is correct from the subject, seven question counts and the two responses' "
-            "output tokens, reasoning tokens and latency. The cascade stops on an agreement only when this "
-            "prediction reaches a threshold chosen on the validation fold.")},
+            "A logistic regression trained on training-fold agreements predicts whether the shared answer is right; "
+            "the threshold is chosen on validation.")},
         {"t": "table", "header": ["Goal", "Threshold", "Val. met", "Accuracy", "Δ vs Gemini, pp [95% CI]", "USD / 1k",
                                   "Recorded USD / 1k", "Escalated", "Escalated, pair had it"],
          "rows": lrows, "widths": [0.5, 0.8, 0.55, 0.7, 1.4, 0.6, 0.75, 0.7, 0.8], "size": 15,
-         "note": "Threshold: range of the five validation choices. At 85% validation picks threshold 0, the plain "
-                 "cascade."},
-        {"t": "p", "text": (
-            f"Aimed at 90% the rule sends {pct(a90['escalation'], 0)} of questions to Gemini instead of "
-            f"{pct(casc['escalation'], 0)}; the extra {pct(extra, 0)} are agreements it did not trust, and "
-            f"{pct(trusted_wrongly, 0)} of those were in fact right. Its interval includes zero, but the 90% goal was "
-            f"met on validation in only {val_met(d2.row(STOP, 0.9))} folds.")},
+         "note": "Threshold: range over the five validation folds; 0 is the plain cascade."},
         {"t": "h1", "text": "Open-ended questions"},
         open_table(d2, [("Three-model vote", "Fixed three-model vote", None),
                         ("Four-model weighted plurality", "Four-model weighted vote", None),
                         ("Agreement cascade", CASCADE, None), ("Learned stop, goal 90%", STOP, 0.9),
                         ("Fixed Sonnet", "Fixed Sonnet", None)], ""),
-        {"t": "h1", "text": "Sensitivity to the cost convention"},
-        {"t": "p", "text": (
-            f"With prompt-specific recorded charges the cascade costs {usd(casc['recorded_cost'])} instead of "
-            f"{usd(casc['cost'])}: the questions it escalates are expensive ones, on which Gemini's recorded charge "
-            f"averages {usd(escalated_charge)} per 1,000 against its mean of {usd(gem['cost'])}. It stays "
-            f"{1 - casc['recorded_cost'] / gem_rec:.0%} cheaper than Gemini's recorded {usd(gem_rec)}. For the learned "
-            f"stop at 90%, which escalates more, the recorded cost is {usd(a90['recorded_cost'])}, only "
-            f"{1 - a90['recorded_cost'] / gem_rec:.0%} below Gemini. The votes ask the same models on every question, so "
-            f"their recorded and fixed costs agree within {vote_gap:.0%}.")},
         {"t": "h1", "text": "Key findings"},
         {"t": "bullets", "items": [
-            f"**Nothing beats Gemini.** The most accurate multi-model policy in the plan, the four-model weighted "
-            f"plurality ({pct(four['accuracy'])}, {ci_pp(four)} pp), costs {four['cost'] / gem['cost']:.1f}× as much.",
-            f"**The cascade is the cheap way to the vote's answers.** Identical answers to the three-model vote for "
-            f"{casc['cost'] / three['cost']:.0%} of its cost and {1 - casc['cost'] / gem['cost']:.0%} less than "
-            f"Gemini, for {100 * -casc['delta_accuracy']:.2f} points less accuracy. It makes {casc['calls']:.2f} calls "
-            f"per question, escalates {pct(casc['escalation'], 1)} to Gemini and never asks Sonnet.",
-            f"**Agreement is not proof.** Two cheap models that agree are right {pct(cond['accuracy_when_agree'], 1)} "
-            f"of the time, below Gemini alone on the same questions ({pct(cond['gemini_when_agree'], 1)}), because "
-            "their errors are correlated.",
-            f"**Learned stopping (extension) closes the gap but not the cost question.** Aimed at 90% its gap to "
-            f"Gemini is {ci_pp(a90)} pp, an interval that includes zero, at {1 - a90['cost'] / gem['cost']:.0%} lower "
-            f"fixed-price cost but only {1 - a90['recorded_cost'] / gem_rec:.0%} lower with recorded charges.",
+            f"**Nothing beats Gemini.** The best planned policy, the four-model plurality, scores "
+            f"{pct(four['accuracy'])} ({pp(four['delta_accuracy'])}) at {four['cost'] / gem['cost']:.1f}× the cost.",
+            f"**The cascade is a cheap vote.** It gives the three-model vote's answers at "
+            f"{casc['cost'] / three['cost']:.0%} of its cost and is {1 - casc['cost'] / gem['cost']:.0%} cheaper than "
+            f"Gemini ({1 - casc['recorded_cost'] / gem_rec:.0%} with recorded charges). It makes {casc['calls']:.2f} "
+            f"calls per question, escalates {pct(casc['escalation'], 1)} and never asks Sonnet.",
+            f"**Agreement is not proof.** Agreeing cheap models are right {pct(cond['accuracy_when_agree'], 1)} of the "
+            f"time; Gemini alone is right {pct(cond['gemini_when_agree'], 1)} on the same questions.",
+            f"**Learned stop (ext.) ties Gemini at 90%** ({ci_pp(a90)} pp, validation goal met in "
+            f"{val_met(d2.row(STOP, 0.9))} folds). It is {1 - a90['cost'] / gem['cost']:.0%} cheaper at fixed prices "
+            f"but only {1 - a90['recorded_cost'] / gem_rec:.0%} with recorded charges: escalated questions are "
+            f"expensive (Gemini {usd(escalated_charge)} on them vs {usd(gem['cost'])} on average).",
         ]},
         {"t": "h1", "text": "Limitations"},
-        {"t": "bullets", "items": limitation_bullets(d2, (
-            "Open-ended answers agree only when their normalised strings match.",
-            "The learned stop uses response metadata (tokens, latency) of the two queried models, available only "
-            "after those calls. All policies here are deterministic, so each has one result.",
-        ))},
+        {"t": "bullets", "items": limitation_bullets(d2)},
         reproduce("python -m bandit.direction_trials 2 --output-dir bandit/output/final/directions (and 3 for the "
                   "independence table)"),
     ]
@@ -1298,7 +1175,7 @@ def report_camvo(d1, d2, d3):
                               f"{a['calls']:.2f}", unmet(a, g)])
     main_rows.append(["Question-level oracle (unattainable)", "–", "–", pct(s["oracle"][MC]), "–", "–", "–", "–"])
     ext_rows = [gemini_row(d3)] + [result_row(d3, name, g, f"{name.replace('CaMVo + ', '+ ')}, goal {tl(g)}")
-                                   for name in (cr, cc) for g in GOALS4]
+                                   for name in (cr, cc) for g in DIRECTION_GOALS]
 
     order = s["sensitivity"]["order"]
     changed = {n: (sum(x["changed_answers"] for x in order if x["variant"] == n),
@@ -1355,21 +1232,15 @@ def report_camvo(d1, d2, d3):
 
     gem_errors = round((1 - gem["accuracy"]) * s["multiple_choice"])
     missed = gem_errors - gem["rescue_pool"]
-    a88, l88, l85, l90 = d3.r(ao, 0.88), d3.r(lc, 0.88), d3.r(lc, 0.85), d3.r(lc, 0.9)
+    a88, l88 = d3.r(ao, 0.88), d3.r(lc, 0.88)
     a85, a90 = d3.r(ao, 0.85), d3.r(ao, 0.9)
     blocks = [
         {"t": "callout", "title": "Bottom line.", "text": (
-            "CaMVo is the main method of the plan. We reproduced it without modification (it learns only from "
-            "agreement with its own voted answer) and compared a label-calibrated version that warm-starts the same "
-            "statistics from training-fold labels. On the 10,861 held-out multiple-choice questions, averaged over 30 "
-            f"fixed orders: unmodified CaMVo reaches the 85% goal in only {a85['passes']['0.85']} of 30 orders "
-            f"({pct(a85['accuracy'])}) and the 88% goal in {a88['passes']['0.88']} of 30 ({pct(a88['accuracy'])}, "
-            f"{usd(a88['cost'])} per 1,000). Label calibration makes 85% and 88% reliable (30/30 orders; "
-            f"**{pct(l88['accuracy'])} for {usd(l88['cost'])}** at 88%). **The 90% and 92% goals are not achieved** "
-            f"by either version: the best is {pct(l90['accuracy'])} for {usd(l90['cost'])}, asking Gemini on every "
-            f"question. No setting beats fixed Gemini ({pct(gem['accuracy'])}, {usd(gem['cost'])}); every paired "
-            "interval is below zero. The reason is CaMVo's independence assumption: these models err together, so "
-            f"the unmodified version is {100 * over[ao]:.1f} points overconfident.")},
+            f"Unmodified CaMVo, reproduced without labels, reaches the 88% goal in only {a88['passes']['0.88']}/30 "
+            f"orders and costs {usd(a88['cost'])} per 1,000 ({a88['cost'] / gem['cost']:.1f}× fixed Gemini). Label "
+            f"calibration gives **{pct(l88['accuracy'])} for {usd(l88['cost'])}** in 30/30 orders. **No version "
+            f"reaches 90% or 92%**, and none beats fixed Gemini ({pct(gem['accuracy'])}). The cause: CaMVo assumes "
+            "the models' errors are independent, but these models err together.")},
         {"t": "kpis", "items": [
             {"value": pct(l88["accuracy"]), "label": f"Label-calibrated, goal 88% ({usd(l88['cost'])}, 30/30 orders)"},
             {"value": pct(a88["accuracy"]), "label": f"Unmodified (agreement-only), goal 88% ({usd(a88['cost'])}, "
@@ -1377,25 +1248,15 @@ def report_camvo(d1, d2, d3):
             {"value": f"{high}/30", "label": "Orders reaching 90% or 92%, either version"},
             {"value": f"{100 * over[ao]:+.1f} pp", "label": "Unmodified: mean confidence minus accuracy"},
         ]},
-        {"t": "h1", "text": "How CaMVo works"},
+        {"t": "h1", "text": "Method"},
         {"t": "p", "text": (
-            "CaMVo is Algorithm 1 of Elumar, Tekin and Yağan (2025) with the Beta-CDF approximation of their Appendix "
-            "D. Each LLM is a voter, its extracted answer is a vote, and its mean recorded charge is its query cost. "
-            "For each question CaMVo asks the cheapest subset of models whose weighted majority it believes is right "
-            "with probability at least δ, then returns that majority.")},
-        {"t": "bullets", "items": [
-            "**Context.** Each question is a 32-dimension TF-IDF/SVD vector of its text, fitted on the training folds.",
-            "**Reliability.** For each model a LinUCB estimate q̂ₘ(x) of how often it agrees with the final answer, "
-            "taken pessimistically (minus 0.25 × the confidence width), mapped to a probability of being right by a "
-            "two-component Beta mixture.",
-            "**Subset confidence.** For each subset S, the probability that the weighted majority of S is right, "
-            "assuming independent errors, via the regularised incomplete Beta function.",
-            "**Choice and update.** Ask the cheapest subset whose confidence is at least δ (with at least m models); "
-            "if none qualifies, ask all four. Return the weighted plurality, then update each asked model's "
-            "reliability from whether it agreed with that answer. The reference answer is never used.",
-        ]},
+            "This is Algorithm 1 of Elumar, Tekin and Yağan (2025), Beta-CDF version. Each model is a voter, its "
+            "answer is a vote and its mean charge is its cost. For each question CaMVo asks the cheapest subset of "
+            "models whose weighted majority is right with probability ≥ δ, assuming independent errors, and returns "
+            "that majority. Each model's reliability is learned online from agreement with the voted answer, never "
+            "from the reference answer.")},
         {"t": "formula", "text": "choose the cheapest S with  P(weighted majority of S is correct | x) ≥ δ"},
-        {"t": "h2", "text": "Parameters and how they are estimated"},
+        {"t": "h2", "text": "Parameters"},
         {"t": "table", "header": ["Quantity", "Value", "How it is set", "Uses labels?"], "rows": [
             ["Confidence target δ", ", ".join(f"{x:g}" for x in s["deltas"]),
              "Validation fold, 3 orders, per goal", "Only to score validation"],
@@ -1409,72 +1270,53 @@ def report_camvo(d1, d2, d3):
             ["Warm start (label-calibrated only)", "Ridge fit of correctness on x; Beta moments", "Training folds",
              "Yes, training folds only"],
         ], "widths": [1.9, 1.9, 1.9, 1.3], "size": 15, "align": ["left", "left", "left", "left"]},
-        *offline_setup(d3, "CaMVo learns online, so each test fold is replayed as a stream in the same 30 fixed "
-                           "random orders for every version (seeds 72–101). δ and m are tuned on 3 other orders of "
-                           "the validation fold, locked, and run once per test order. Accuracy is the mean over the "
-                           "30 orders ± their SD; the paired interval compares the order-averaged result with Gemini "
-                           "on the same questions."),
-        {"t": "h1", "text": "Results at the four accuracy goals"},
+        *offline_setup(d3, "CaMVo learns online: each test fold is replayed in 30 fixed orders (seeds 72–101); δ "
+                           "and m are tuned on 3 validation orders; results are mean ± SD over the orders."),
+        {"t": "h1", "text": "Results at the four goals"},
         {"t": "table", "header": ["Version, goal", "Locked setting", "Val. met", "Accuracy (mean ± SD)",
                                   "Δ vs Gemini, pp [95% CI]", "USD / 1k", "Calls", "Orders ≥ goal"],
          "rows": main_rows, "widths": [1.55, 1.2, 0.5, 1.0, 1.35, 0.55, 0.45, 1.0], "size": 15,
          "highlight": [6], "align": ["left", "left", "center", "right", "right", "right", "right", "right"],
-         "note": "Multiple-choice questions, 30 orders. Unmodified = agreement-only. Orders ≥ goal: test orders whose accuracy reached the goal; "
-                 "'not met' marks goals never achieved. At 92% no setting reached the goal on any validation fold, "
-                 "so the most accurate validated setting was locked; it is the 90% setting, and the results repeat."},
-        {"t": "h2", "text": "Which models CaMVo asks"},
+         "note": "Multiple-choice, 30 orders. Unmodified = agreement-only. Orders ≥ goal: test orders that reached "
+                 "the goal. No setting reached 92% on validation, so the 90% setting was locked and its results "
+                 "repeat."},
+        {"t": "h2", "text": "Model use and rescues"},
         selection_table(d3, [(f"{labels[n]}, goal {tl(g)}", n, g) for n in (ao, lc) for g in DIRECTION_GOALS],
                         "Averaged over the 30 orders."),
         {"t": "p", "text": (
-            f"Unmodified CaMVo buys accuracy by asking more models: {a85['calls']:.2f} calls per question at the 85% "
-            f"goal, {a88['calls']:.2f} at 88% and {a90['calls']:.2f} at 90%, where it asks nearly every model. The "
-            f"label-calibrated version instead learns to rely on Gemini ({pct(l88['query_rates']['Gemini'], 0)} of "
-            f"questions at 88%, {pct(l90['query_rates']['Gemini'], 0)} at 90%) and adds a cheap model only where it "
-            "expects a disagreement to matter.")},
+            f"Unmodified CaMVo buys accuracy with more calls ({a85['calls']:.2f} → {a88['calls']:.2f} → "
+            f"{a90['calls']:.2f}). The calibrated version relies on Gemini, asking it on "
+            f"{pct(l88['query_rates']['Gemini'], 0)} of questions at 88%.")},
         {"t": "h1", "text": "Why CaMVo overpays: correlated errors"},
-        image(calibration, "Figure 1. Reliability of CaMVo's confidence at the 88% goal (multiple-choice; bins with "
-              "at least 1% of decisions). Points below the diagonal: more confident than accurate.", 2.7),
+        image(calibration, "Figure 1. CaMVo's confidence against observed accuracy at the 88% goal. Below the "
+              "diagonal: overconfident.", 2.7),
         {"t": "p", "text": (
-            f"CaMVo's confidence assumes the models err independently. They do not: three models are all wrong "
-            f"together {min(ratios):.0f}–{max(ratios):.0f} times more often than independence predicts, and a "
-            f"three-model majority is right {pct(min(o for _, o in majority), 0)}–{pct(max(o for _, o in majority), 0)} "
-            f"of the time instead of the predicted {pct(min(i for i, _ in majority), 0)}–"
-            f"{pct(max(i for i, _ in majority), 0)}. Learning only from agreement cannot detect this, because a wrong "
-            f"majority looks the same as a right one. Mean confidence therefore exceeds accuracy by "
-            f"{100 * over[ao]:.1f} points for the unmodified version; training labels shrink the gap to "
-            f"{100 * over[lc]:.1f} points.")},
+            f"Three models are all wrong together {min(ratios):.0f}–{max(ratios):.0f}× more often than independence "
+            f"predicts. Their majority is right {pct(min(o for _, o in majority), 0)}–"
+            f"{pct(max(o for _, o in majority), 0)} of the time, not the predicted "
+            f"{pct(min(i for i, _ in majority), 0)}–{pct(max(i for i, _ in majority), 0)}. Agreement alone cannot "
+            f"reveal this, so unmodified CaMVo is {100 * over[ao]:.1f} points overconfident; labels shrink the gap to "
+            f"{100 * over[lc]:.1f}.")},
         {"t": "h1", "text": "Sensitivity"},
         {"t": "bullets", "items": [
-            f"**Question order.** Over the 30 fixed orders the SD of accuracy is at most {100 * sd_max:.2f} points, "
-            "so the online learning is stable.",
-            f"**Model ordering.** Relabelling the four models (2 random permutations per fold, 5 orders each, at the "
-            f"88% goal) changed {changed[ao][0]} of {count(changed[ao][1])} answers for the unmodified version and "
-            f"{changed[lc][0]} for the label-calibrated one: tie-breaking by model index does not matter.",
-            f"**Cost estimates.** Scaling each model's price used for decisions by a random factor between "
-            f"{min(factors):.2f} and {max(factors):.2f} (6 draws per fold, both versions, 88% goal) moved fold "
-            f"accuracy by {min(acc_shift):+.2f} to {max(acc_shift):+.2f} points and cost by "
-            f"{100 * np.mean(np.abs(cost_shift)):.1f}% on average (at most {100 * max(cost_shift):+.0f}%).",
-            f"**Recorded charges.** With prompt-specific charges the costs change by {100 * lo_rec:+.1f}% to "
-            f"{100 * hi_rec:+.1f}%; no conclusion changes.",
-            "**Correlated errors.** The extension below that models the correlation directly is the test of this "
-            "sensitivity.",
+            f"**Question order:** the SD over 30 orders is at most {100 * sd_max:.2f} points.",
+            f"**Model ordering:** relabelling the models changed {changed[ao][0]} of {count(changed[ao][1])} answers "
+            f"for the unmodified version and {changed[lc][0]} for the calibrated one.",
+            f"**Cost estimates:** prices scaled by {min(factors):.2f}–{max(factors):.2f} move accuracy by "
+            f"{min(acc_shift):+.2f} to {max(acc_shift):+.2f} points and cost by "
+            f"{100 * np.mean(np.abs(cost_shift)):.1f}% on average.",
+            f"**Recorded charges:** costs change by {100 * lo_rec:+.1f}% to {100 * hi_rec:+.1f}%.",
         ]},
         {"t": "h1", "text": "Extensions (plan step 5)"},
         {"t": "p", "text": (
-            "**Contextual reliability** keeps CaMVo's independence formula but replaces the online LinUCB estimate with "
-            "each model's calibrated probability of being correct from the Direction 1 logistic predictor. "
-            "**Correlation-aware confidence** drops the independence formula: for every subset, a logistic model "
-            "trained on the training folds predicts directly whether that subset's weighted plurality is right, so "
-            "correlated errors are learned from data. Both choose the cheapest subset whose confidence reaches a "
-            "validation-selected δ, use training labels, and are static (one deterministic run).")},
+            "**Contextual reliability** takes each model's reliability from the Direction 1 logistic predictor. "
+            "**Correlation-aware confidence** trains, for every subset, a model that predicts directly whether its "
+            "plurality is right. Both use training labels and run once.")},
         result_table(ext_rows, note=CI_NOTE + " At 92% no setting met the goal on validation."),
         {"t": "p", "text": (
-            f"Contextual reliability is the cheapest way to the lower goals: {pct(d3.r(cr, 0.85)['accuracy'])} for "
-            f"{usd(d3.r(cr, 0.85)['cost'])} at 85% and {pct(d3.r(cr, 0.88)['accuracy'])} for "
-            f"{usd(d3.r(cr, 0.88)['cost'])} at 88%, below label-calibrated CaMVo's {usd(l85['cost'])} and "
-            f"{usd(l88['cost'])}. Correlation-aware confidence is the most accurate CaMVo variant at 90% "
-            f"({pct(d3.r(cc, 0.9)['accuracy'])}, {ci_pp(d3.r(cc, 0.9))} pp) but pays {usd(d3.r(cc, 0.9)['cost'])}, "
-            "mostly for Sonnet. Neither beats fixed Gemini.")},
+            f"Contextual reliability is the cheapest CaMVo at 88% ({pct(d3.r(cr, 0.88)['accuracy'])}, "
+            f"{usd(d3.r(cr, 0.88)['cost'])}). Correlation-aware confidence is the most accurate at 90% "
+            f"({pct(d3.r(cc, 0.9)['accuracy'])}) but costs {usd(d3.r(cc, 0.9)['cost'])}.")},
         {"t": "h1", "text": "Open-ended questions"},
         open_table(d3, [(f"{labels[n]}, goal {tl(g)}", n, g) for n in (ao, lc) for g in (0.88, 0.9)] +
                    [(f"{n.replace('CaMVo + ', '+ ')}, goal 88%", n, 0.88) for n in (cr, cc)],
@@ -1482,43 +1324,37 @@ def report_camvo(d1, d2, d3):
         {"t": "pagebreak"},
         {"t": "h1", "text": "All methods compared"},
         {"t": "p", "text": (
-            "The plan's final comparison: every baseline and method on the same 10,861 held-out multiple-choice "
-            "questions, the same answers, the same cost convention and the same folds. A policy is on the Pareto "
-            "frontier when no other policy is at least as accurate for less money.")},
+            "All methods are compared on the same questions, answers, prices and folds. Bold rows are on the Pareto "
+            "frontier: no other policy is as accurate for less money.")},
         {"t": "table", "header": ["Family", "Policy", "Accuracy", "Δ vs Gemini, pp [95% CI]", "USD / 1k", "Calls",
                                   "Labels used", "Pareto"],
          "rows": consolidated, "widths": [0.95, 2.75, 0.65, 1.35, 0.55, 0.45, 0.65, 0.5], "size": 14,
          "highlight": highlight,
          "align": ["left", "left", "right", "right", "right", "right", "left", "center"],
-         "note": CI_NOTE + " CaMVo rows are means over 30 orders. Labels used: 'Training' = fitted on training-fold "
-                 "labels; 'None' = no labels at any time. Bold rows are on the Pareto frontier."},
+         "note": CI_NOTE + " CaMVo: mean over 30 orders. Labels used: 'Training' = training-fold labels; 'None' = "
+                 "no labels."},
         image(pareto_png, "Figure 2. Accuracy against cost for all methods (multiple-choice). Dashed: Pareto "
-              "frontier; labelled points are on it. Dotted: fixed Gemini.", 2.95),
+              "frontier. Dotted: fixed Gemini.", 2.95),
 
         {"t": "h1", "text": "Key findings"},
         {"t": "bullets", "items": [
-            f"**The reproduction behaves as designed but overpays.** Unmodified CaMVo meets 85% in "
-            f"{a85['passes']['0.85']}/30 orders and 88% in {a88['passes']['0.88']}/30, and it spends "
-            f"{usd(a88['cost'])} at 88%, {a88['cost'] / gem['cost']:.1f}× fixed Gemini.",
-            f"**Labels fix the confidence, not the ceiling.** Label calibration meets 85% and 88% in 30/30 orders "
-            f"at {usd(l85['cost'])} and {usd(l88['cost'])}. 90% and 92% stay out of reach for every CaMVo version: "
-            "beating Gemini would require overruling it on its mistakes, and on most of those the other models are "
-            f"wrong too (no model is right on {count(missed)} of Gemini's {count(gem_errors)} errors).",
-            f"**Correlated errors are the bottleneck.** The independence assumption overstates majority accuracy by "
-            f"about {100 * (np.mean([i for i, _ in majority]) - np.mean([o for _, o in majority])):.0f} points; "
-            "learning the correlation (extension) gives the most accurate CaMVo variant but at a higher cost.",
-            f"**Across all methods,** the Pareto frontier is {readable(front)}. Nothing is more "
-            "accurate than fixed Gemini, so each method's value is a cheaper point below it; "
-            f"{'neither online CaMVo version is' if not online_on_front else 'an online CaMVo version is'} on the "
+            f"**The reproduction overpays.** Unmodified CaMVo meets 85% in {a85['passes']['0.85']}/30 orders and 88% "
+            f"in {a88['passes']['0.88']}/30, at {a88['cost'] / gem['cost']:.1f}× Gemini's cost at 88%.",
+            f"**Labels fix the confidence, not the ceiling.** Calibration meets 85% and 88% in 30/30 orders, but no "
+            f"version reaches 90%. Gemini makes {count(gem_errors)} errors; no model is right on {count(missed)} of "
+            "them.",
+            f"**Correlated errors are the bottleneck.** Independence overstates majority accuracy by about "
+            f"{100 * (np.mean([i for i, _ in majority]) - np.mean([o for _, o in majority])):.0f} points.",
+            f"**Pareto frontier:** {readable(front)}. Nothing is above Gemini; each method's value is a cheaper "
+            f"point below it. "
+            f"{'Neither online CaMVo version is' if not online_on_front else 'An online CaMVo version is'} on the "
             "frontier.",
         ]},
         {"t": "h1", "text": "Limitations and next steps"},
         {"t": "bullets", "items": limitation_bullets(d3, (
-            f"Each test fold is a separate stream of {count(s['fold_sizes'][0])} questions (about "
-            f"{count(s['multiple_choice'] / len(s['fold_sizes']))} multiple-choice), shorter than one pass over all "
-            "questions, so the online versions learn less than on one long stream.",
-            "**Next steps:** an online correlation-aware CaMVo (learn pairwise error correlation from agreement "
-            "patterns); an abstain option when even the full panel is unsure; and the manual audit above.",
+            f"Each test fold is a short stream (about {count(s['multiple_choice'] / len(s['fold_sizes']))} "
+            "multiple-choice questions), so the online versions learn less than they would on one long stream.",
+            "**Next steps:** an online correlation-aware CaMVo, an abstain option, and the manual audit.",
         ))},
         {"t": "note", "text": "Paper: https://arxiv.org/html/2505.15101v2#S3 (Elumar, Tekin and Yağan, NeurIPS 2025)."},
         reproduce("python -m bandit.direction_trials 3 --output-dir bandit/output/final/directions"),
